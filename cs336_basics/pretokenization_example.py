@@ -417,34 +417,6 @@ class Tokenizer:
         result = result.decode("utf-8", errors='replace')
         return result
 
-
-if __name__ == "__main__":
-    special_tokens = ["<|endoftext|>"]
-    path = "/Users/hooshbang/Desktop/assignment1/assignment1-basics/data/owt_valid.txt"
-    serialized_path = "/Users/hooshbang/Desktop/assignment1/assignment1-basics/data/owt_valid.pkl"
-    if os.path.exists(path):
-        if os.path.exists(serialized_path):
-            print(f"Serialized data is importing...")
-            with open(serialized_path, "rb") as f:
-                vocab, merges = pickle.load(f)
-            max_key, max_value = max(vocab.items(), key = lambda x: len((x[1])))
-            print("Token ID:", max_key)
-            print("Bytes:", max_value)
-            print("Length in bytes:", len(max_value))
-            print("Decoded:", max_value.decode("utf-8", errors="replace"))
-        else:
-            print("Running benchmark on main dataset...")
-            workers = 8
-            print(f"\n--- Testing with {workers} workers ---")
-            vocab, merges = train_bpe(path, 10000, special_tokens, max_workers=workers)
-            with open(serialized_path, "wb") as fw:
-                pickle.dump([vocab, merges], fw)
-            print(f"Run Success! Total Vocab: {(vocab)}, Total Merges: {(merges)}")
-        tokenizer = Tokenizer(vocab, merges)
-
-
-
-
 def iter_documents(path, separator="<|endoftext|>", chunk_size=1024 * 1024):
     buffer = ""
 
@@ -472,6 +444,29 @@ def tokenize_to_binary(tokenizer, input_path, output_path):
             converted_ids = np.asarray(ids, dtype=np.uint16)
             converted_ids.tofile(output_file)
 
+if __name__ == "__main__":
+    special_tokens = ["<|endoftext|>"]
+    path = "/Users/hooshbang/Desktop/assignment1/assignment1-basics/data/owt_valid.txt"
+    serialized_path = "/Users/hooshbang/Desktop/assignment1/assignment1-basics/data/owt_valid.pkl"
+    if os.path.exists(path):
+        if os.path.exists(serialized_path):
+            print(f"Serialized data is importing...")
+            with open(serialized_path, "rb") as f:
+                vocab, merges = pickle.load(f)
+            max_key, max_value = max(vocab.items(), key = lambda x: len((x[1])))
+            print("Token ID:", max_key)
+            print("Bytes:", max_value)
+            print("Length in bytes:", len(max_value))
+            print("Decoded:", max_value.decode("utf-8", errors="replace"))
+        else:
+            print("Running benchmark on main dataset...")
+            workers = 8
+            print(f"\n--- Testing with {workers} workers ---")
+            vocab, merges = train_bpe(path, 10000, special_tokens, max_workers=workers)
+            with open(serialized_path, "wb") as fw:
+                pickle.dump([vocab, merges], fw)
+            print(f"Run Success! Total Vocab: {(vocab)}, Total Merges: {(merges)}")
+        tokenizer = Tokenizer(vocab, merges)
 
 
 # documents = itertools.islice(

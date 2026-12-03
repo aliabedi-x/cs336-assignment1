@@ -21,6 +21,7 @@ dependencies = [
     "ruff>=0.15.8",
     "datasets>=5.1.0",
     "pyarrow>=26.0.0",
+    "matplotlib>=3.11.2",
 ]
 
 [build-system]
@@ -46,6 +47,11 @@ line-length = 120
 [tool.ruff.lint.extend-per-file-ignores]
 # Also ignore `E402` in all `__init__.py` files.
 "__init__.py" = ["E402", "F401", "F403", "E501"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]
 
 [tool.ruff.lint]
 extend-select = ["UP"]

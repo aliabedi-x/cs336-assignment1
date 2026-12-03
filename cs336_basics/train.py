@@ -5,6 +5,8 @@ import math
 import numpy as np
 import torch
 import random
+import time
+from cs336_basics.experiment_logger import ExperimentLogger
 
 # Hyperparameters: vocab_size, context_length, d_model, num_layers, num_heads, d_ff, rope_theta
 # Optimizer Hyperparameters: max_lr, min_lr, beta1, beta2, eps, weight_decay, warmpup_iters, cosine_cycle_iters, max_grad_norm
@@ -51,6 +53,7 @@ def params():
     parser.add_argument("--val-path",type=str,required=True)
     parser.add_argument("--checkpoint-path",type=str,required=True)
     parser.add_argument("--resume-from",type=str,required=False)
+    parser.add_argument("--experiment-name", type=str, default="baseline")
     args = parser.parse_args()
     return args
 
@@ -200,32 +203,47 @@ def train_step(transformer,optimizer,train_data, iteration, args,device) -> floa
     # 10. Return loss as Python float
     return float(loss.item())
 
-def evaluate(transformer,val_data,args,device) -> float:
-    transformer.eval()
-    total_loss = 0.0
-    with torch.no_grad():
-        for _ in range(args.eval_iters):
-            x, y = model.data_loading(
-                x=val_data,
-                batch_size=args.batch_size,
-                context_length=args.context_length,
-                device=device,
-            )
+def evaluate(transformer, val_data, args, device) -> float:
+    was_training = transformer.training
+    rng_state = np.random.get_state()
 
-            logits = transformer(x)
-            loss = model.cross_entropy(logits, y)
-            total_loss += float(loss.item())
+    try:
+        np.random.seed(2005)
 
-    transformer.train()
-    mean_loss = total_loss / args.eval_iters
-    return float(mean_loss)
+        transformer.eval()
+        total_loss = 0.0
 
+        with torch.no_grad():
+            for _ in range(args.eval_iters):
+                x, y = model.data_loading(
+                    x=val_data,
+                    batch_size=args.batch_size,
+                    context_length=args.context_length,
+                    device=device,
+                )
 
+                logits = transformer(x)
+                loss = model.cross_entropy(logits, y)
 
+                total_loss += float(loss.item())
+
+        return total_loss / args.eval_iters
+
+    finally:
+        np.random.set_state(rng_state)
+        transformer.train(was_training)
+
+def synchronize_device(device):
+    if device.type == "mps":
+        torch.mps.synchronize()
+    elif device.type == "cuda":
+        torch.cuda.synchronize(device)
 
 def main():
     args = params()
     validate_config(args)
+    logger = ExperimentLogger(experiment_name=args.experiment_name,config=vars(args))
+
 
     device = resolve_device(args.device)
     set_seed(args.seed)
@@ -243,6 +261,7 @@ def main():
         args.rope_theta,
         device=device,
     )
+
     adamw = model.AdamW(
         transformer.parameters(),
         lr=args.max_lr,
@@ -250,34 +269,127 @@ def main():
         eps=args.eps,
         weight_decay=args.weight_decay,
     )
+
     total = sum(p.numel() for p in transformer.parameters())
     print(f"Total params: {total}")
 
     start_iteration = 0
-    if args.resume_from:
-        start_iteration = model.load_checkpoint(args.resume_from, transformer, adamw)
 
-    Path(args.checkpoint_path).parent.mkdir(parents=True, exist_ok=True)
+    if args.resume_from:
+        start_iteration = model.load_checkpoint(
+            args.resume_from, transformer, adamw
+        )
+
+    Path(args.checkpoint_path).parent.mkdir(
+        parents=True, exist_ok=True
+    )
+
+    # Benchmark metrics
+    total_train_time = 0.0
+
+
+    interval_train_time = 0.0
+    interval_steps = 0
+    peak_throughput = 0.0
+
+    tokens_per_step = args.batch_size * args.context_length
 
     transformer.train()
+
     for iteration in range(start_iteration, args.max_iters):
-        loss = train_step(transformer, adamw, train, iteration, args, device)
+
+        synchronize_device(device)
+        start_time = time.perf_counter()
+
+        loss = train_step(
+            transformer, adamw, train,
+            iteration, args, device
+        )
+
+        synchronize_device(device)
+        elapsed = time.perf_counter() - start_time
+
+        total_train_time += elapsed
+        interval_train_time += elapsed
+        interval_steps += 1
+
         step = iteration + 1
 
-        if step % args.log_interval == 0:
-            print(f"[Train] iter {step}: {loss}")
+        if step % args.log_interval == 0 or step == args.max_iters:
 
-        if step % args.eval_interval == 0:
-            evalt = evaluate(transformer, valid, args, device)
-            print(f"[Val] iter {step}: {evalt}")
+            seconds_per_step = interval_train_time / interval_steps
 
-        if step % args.checkpoint_interval == 0 or step == args.max_iters:
+            throughput = (
+                interval_steps * tokens_per_step
+                / interval_train_time
+            )
+
+            peak_throughput = max(peak_throughput, throughput)
+
+            current_lr = adamw.param_groups[0]["lr"]
+
+            print(
+                f"[Train] iter {step} | "
+                f"loss: {loss:.4f} | "
+                f"lr: {current_lr:.3e} | "
+                f"s/step: {seconds_per_step:.4f} | "
+                f"tokens/s: {throughput:.2f} | "
+                f"time: {total_train_time:.2f}s"
+            )
+
+            logger.log(
+                step=step,
+                split="train",
+                loss=loss,
+                tokens=step * tokens_per_step,
+                train_time=total_train_time,
+                lr=current_lr,
+                throughput=throughput
+            )
+
+            interval_train_time = 0.0
+            interval_steps = 0
+
+        if step % args.eval_interval == 0 or step == args.max_iters:
+            evalt = evaluate(
+                transformer, valid, args, device
+            )
+            print(f"[Val] iter {step}: {evalt:.4f}")
+            logger.log(step=step,split="val",loss=evalt,tokens=step * tokens_per_step,train_time=total_train_time,lr=adamw.param_groups[0]["lr"])
+
+        if (
+            step % args.checkpoint_interval == 0
+            or step == args.max_iters
+        ):
             path = Path(args.checkpoint_path)
-            ckpt_path = path.with_name(f"{path.stem}_step_{step}.pt")
-            model.save_checkpoint(transformer, adamw, step, ckpt_path)
-    
+
+            ckpt_path = path.with_name(
+                f"{path.stem}_step_{step}.pt"
+            )
+
+            model.save_checkpoint(
+                transformer, adamw, step, ckpt_path
+            )
+
+    # Final benchmark summary
+    completed_steps = args.max_iters - start_iteration
+    total_tokens = completed_steps * tokens_per_step
+
+    if total_train_time > 0:
+        average_throughput = total_tokens / total_train_time
+
+        print("\n========== Training Summary ==========")
+        print(f"Parameters: {total:,}")
+        print(f"Completed steps: {completed_steps:,}")
+        print(f"Processed tokens: {total_tokens:,}")
+        print(f"Training time: {total_train_time:.2f}s")
+        print(f"Average tokens/sec: {average_throughput:.2f}")
+        print(f"Peak tokens/sec: {peak_throughput:.2f}")
+        print("======================================")
+        logger.finish({"parameters": total,"completed_steps": completed_steps,"processed_tokens": total_tokens,"training_time": total_train_time,"average_throughput": average_throughput,"peak_throughput": peak_throughput,"final_train_loss": loss,"final_val_loss": evalt})
 
 if __name__ == "__main__":
     main()
+
 
 
