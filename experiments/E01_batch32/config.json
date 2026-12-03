@@ -1,0 +1,14 @@
+{
+    "experiment_name": "E02_lr_0.001",
+    "seed": 42,
+    "device": "mps",
+    "vocab_size": 10000,
+    "context_length": 256,
+    "d_model": 512,
+    "num_layers": 4,
+    "num_heads": 16,
+    "d_ff": 1344,
+    "batch_size": 32,
+    "max_lr": 0.001,
+    "max_iters": 500
+}
