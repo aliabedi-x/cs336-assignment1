@@ -54,6 +54,33 @@ def params():
     parser.add_argument("--checkpoint-path",type=str,required=True)
     parser.add_argument("--resume-from",type=str,required=False)
     parser.add_argument("--experiment-name", type=str, default="baseline")
+    parser.add_argument(
+        "--norm-type",
+        type=str,
+        choices=["rmsnorm", "none"],
+        default="rmsnorm"
+    )
+
+    parser.add_argument(
+        "--norm-position",
+        type=str,
+        choices=["pre", "post"],
+        default="pre"
+    )
+
+    parser.add_argument(
+        "--position-encoding",
+        type=str,
+        choices=["rope", "none"],
+        default="rope"
+    )
+
+    parser.add_argument(
+        "--ffn-type",
+        type=str,
+        choices=["swiglu", "silu"],
+        default="swiglu"
+    )
     args = parser.parse_args()
     return args
 
@@ -260,6 +287,10 @@ def main():
         args.d_ff,
         args.rope_theta,
         device=device,
+        norm_type=args.norm_type,
+        norm_position=args.norm_position,
+        position_encoding=args.position_encoding,
+        ffn_type=args.ffn_type,
     )
 
     adamw = model.AdamW(

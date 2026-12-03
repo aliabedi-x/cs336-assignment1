@@ -150,32 +150,79 @@ class multihead_self_attention(nn.Module): # d_model,num_heads,max_seq_len=None,
         return o
 
 class TransformerBlock(nn.Module): # d_model, num_heads, d_ff, max_seq_len, theta
-    def __init__(self, d_model: int, num_heads: int, d_ff: int, max_seq_len=None, theta=None, device=None, dtype=None):
+    def __init__(self, d_model: int, num_heads: int, d_ff: int, max_seq_len=None, theta=None, device=None, dtype=None, norm_type="rmsnorm", norm_position="pre", position_encoding="rope", ffn_type="swiglu"):
         super().__init__()
-        self.rmsnorm1 = RMSNorm(d_model, device=device, dtype=dtype)
-        self.rmsnorm2 = RMSNorm(d_model, device=device, dtype=dtype)
-        self.attn = multihead_self_attention(d_model, num_heads, max_seq_len, theta, device=device, dtype=dtype)
-        self.ffswiglu = SwiGLU(d_model, d_ff, device=device, dtype=dtype)
+        if norm_position not in ("pre", "post"):
+            raise ValueError(f"Invalid norm_position: {norm_position}")
+
+        self.norm_position= norm_position
+
+        # Implementing RMSNorm and No RMSNorm options
+        if norm_type == "rmsnorm":
+            self.rmsnorm1 = RMSNorm(d_model, device=device, dtype=dtype)
+            self.rmsnorm2 = RMSNorm(d_model, device=device, dtype=dtype)
+
+        elif norm_type == "none":
+            self.rmsnorm1 = nn.Identity()
+            self.rmsnorm2 = nn.Identity()
+
+        else:
+            raise ValueError(f"Invalid norm_type: {norm_type}")
+
+        # Implementing ROPE and No ROPE options
+        if position_encoding == 'rope':
+            self.attn = multihead_self_attention(d_model, num_heads, max_seq_len, theta, device=device, dtype=dtype)
+        elif position_encoding == 'none':
+            self.attn = multihead_self_attention(d_model, num_heads, max_seq_len, theta=None, device=device, dtype=dtype)
+        else:
+            raise ValueError(f"Invalid position_encoding: {position_encoding}")
+
+        if ffn_type == 'swiglu':
+            self.ffswiglu = SwiGLU(d_model, d_ff, device=device, dtype=dtype)
+        elif ffn_type == 'silu':
+            silu_d_ff = (3 * d_ff / 2)
+            self.ffswiglu = SiLUFFN(d_model, silu_d_ff, device=device, dtype=dtype)
+        else:
+            raise ValueError(f"Invalid ffn_type: {ffn_type}")
 
     def forward(self, x: torch.Tensor, token_positions: torch.Tensor | None=None):
-        y = x + self.attn(self.rmsnorm1(x), token_positions) # attn + RMSNorm
-
-        z = y + self.ffswiglu(self.rmsnorm2(y))
+        if self.norm_position == "pre":
+            y = x + self.attn(self.rmsnorm1(x), token_positions) # attn + RMSNorm
+            z = y + self.ffswiglu(self.rmsnorm2(y))
+        else:
+            y = self.rmsnorm1(x + self.attn(x, token_positions))
+            z = self.rmsnorm2(y + self.ffswiglu(y))
 
         return z
 
 class TransformerLm(nn.Module):
-    def __init__(self, vocab_size, context_length, num_layers, d_model, num_heads, d_ff, theta, device=None, dtype=None):
+    def __init__(self, vocab_size, context_length, num_layers, d_model, num_heads, d_ff, theta, device=None, dtype=None, norm_type="rmsnorm", norm_position="pre", position_encoding="rope", ffn_type="swiglu"):
         super().__init__()
         # Token IDs(batch, seq_len) -> Token Embedding(batch, seq_len, d_model) -> 
         # -> Transformer Blocks(N number) -> Final RMSNorm -> LM Head -> Vocab Logits
+        if ffn_type not in ("silu", "swiglu"):
+            raise ValueError(f"Invalid ffn_type: {ffn_type}")
+        self.ffn_type = ffn_type
+        self.position_encoding=position_encoding
+        if norm_position not in ("pre", "post"):
+            raise ValueError(f"Invalid norm_position: {norm_position}")
+        self.norm_position= norm_position
         self.num_layers = num_layers
         self.token_emb = Embedding(vocab_size, d_model, device, dtype)
         self.blocks = nn.ModuleList()
         for i in range(num_layers):
-            block = TransformerBlock(d_model, num_heads, d_ff, context_length, theta, device=device, dtype=dtype)
+            block = TransformerBlock(d_model, num_heads, d_ff, context_length, theta, device=device, dtype=dtype, norm_type=norm_type, norm_position=norm_position, position_encoding=position_encoding, ffn_type=ffn_type)
             self.blocks.append(block)
-        self.final_norm = RMSNorm(d_model, device=device, dtype=dtype)
+
+        if norm_type == "rmsnorm":
+            self.final_norm = RMSNorm(d_model, device=device, dtype=dtype)
+
+        elif norm_type == "none":
+            self.final_norm = nn.Identity()
+        
+        else:
+            raise ValueError(f"Invalid norm_type: {norm_type}")
+
         self.lm = Linear(d_model, vocab_size, device=device, dtype=dtype)
 
     def forward(self, token_ids):
@@ -328,6 +375,18 @@ def load_checkpoint(src, model, optimizer):
 def SiLU(x: torch.Tensor) -> torch.Tensor:
     silu = x * torch.sigmoid(x)
     return silu
+
+class SiLUFFN(nn.Module):
+    def __init__(self, d_model, d_ff, device=None, dtype=None):
+        super().__init__()
+        self.w1 = Linear(d_model, d_ff, device=device, dtype=dtype)
+        self.w2 = Linear(d_ff, d_model, device=device, dtype=dtype)
+
+    def forward(self, x: torch.Tensor):
+        z = self.w1(x)
+        silu = SiLU(z)
+        ffn_silu = self.w2(silu)
+        return ffn_silu
 
 def main():
     #==START==# An small test for different Learning rates. 
