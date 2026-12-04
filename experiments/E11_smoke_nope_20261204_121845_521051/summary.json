@@ -1,0 +1,11 @@
+{
+  "parameters": 2986624,
+  "completed_steps": 10,
+  "processed_tokens": 5120,
+  "training_time": 0.8149329159641638,
+  "average_throughput": 6282.725730795182,
+  "peak_throughput": 14774.853028767622,
+  "final_train_loss": 8.865045547485352,
+  "final_val_loss": 8.853529930114746,
+  "total_elapsed_time": 1.5392289999872446
+}

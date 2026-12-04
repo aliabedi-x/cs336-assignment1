@@ -180,7 +180,7 @@ class TransformerBlock(nn.Module): # d_model, num_heads, d_ff, max_seq_len, thet
         if ffn_type == 'swiglu':
             self.ffswiglu = SwiGLU(d_model, d_ff, device=device, dtype=dtype)
         elif ffn_type == 'silu':
-            silu_d_ff = (3 * d_ff / 2)
+            silu_d_ff = (3 * d_ff // 2)
             self.ffswiglu = SiLUFFN(d_model, silu_d_ff, device=device, dtype=dtype)
         else:
             raise ValueError(f"Invalid ffn_type: {ffn_type}")
