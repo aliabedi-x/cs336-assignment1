@@ -17,7 +17,6 @@ def decode_one_token(transformer, input_ids, temp=1.0, top_p=1):
         sampling = top_p_sampling(probs, top_p)
     return sampling
 
-
 def top_p_sampling(probs, top_p):
     if not (0 < top_p <= 1):
         raise ValueError("top_p must be in (0, 1]")
@@ -67,11 +66,15 @@ def main(text):
         num_heads=16,
         d_ff=1344,
         theta=10000.0,
-        device=device
+        device=device,
+        norm_type="rmsnorm",
+        norm_position="pre",
+        position_encoding="rope",
+        ffn_type="swiglu"
     )
 
     checkpoint = torch.load(
-        "checkpoints/E07_longer_pilot_step_2000.pt",
+        "/checkpoints/E08_full_tinystories_step_40000.pt",
         map_location=device
     )
 
